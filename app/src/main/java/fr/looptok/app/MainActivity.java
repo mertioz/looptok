@@ -376,10 +376,15 @@ public final class MainActivity extends Activity implements Imports.Listener {
     private void actions(View anchor,Library.Track t) {
         PopupMenu menu=new PopupMenu(this,anchor);
         menu.getMenu().add(0,1,0,"Renommer");menu.getMenu().add(0,2,1,"Exporter l’audio");menu.getMenu().add(0,3,2,"Supprimer");
-        menu.getMenu().add(0,4,0,"Volume TikTok").setCheckable(true).setChecked(PlaybackLevels.matching(this,t.id()));
+        menu.getMenu().add(0,4,0,"Volume de lecture");
         menu.setOnMenuItemClickListener(item->{
             switch(item.getItemId()) {
-                case 4 -> PlaybackLevels.setMatching(this,t.id(),!PlaybackLevels.matching(this,t.id()));
+                case 4 -> new AlertDialog.Builder(this).setTitle("Volume de lecture")
+                        .setSingleChoiceItems(new String[]{"D’origine","Standard","Renforcé (+4 dB)"},
+                                PlaybackLevels.mode(this,t.id()),(dialog,choice)->{
+                                    PlaybackLevels.setMode(this,t.id(),choice);
+                                    dialog.dismiss();
+                                }).setNegativeButton("Annuler",null).show();
                 case 1 -> rename(t);
                 case 2 -> {
                     exportId=t.id();String name=t.title().replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]"," ").trim();

@@ -13,6 +13,7 @@ import java.util.concurrent.Future;
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 final class PlaybackLevels implements SharedPreferences.OnSharedPreferenceChangeListener {
     private static final float TARGET_LUFS = -11f;
+    static final int ORIGINAL = 0, STANDARD = 1, LOUD = 2;
     private final Context context;
     private final PlaybackGain processor;
     private final SharedPreferences levels;
@@ -28,13 +29,13 @@ final class PlaybackLevels implements SharedPreferences.OnSharedPreferenceChange
         levels.registerOnSharedPreferenceChangeListener(this);
     }
     private static SharedPreferences prefs(Context c) { return c.getSharedPreferences("audio-levels", Context.MODE_PRIVATE); }
-    static boolean matching(Context c, String id) { return prefs(c).getBoolean("match/" + id, true); }
-    static void setMatching(Context c, String id, boolean enabled) { prefs(c).edit().putBoolean("match/" + id, enabled).apply(); }
+    static int mode(Context c, String id) { return prefs(c).getInt("mode/" + id, STANDARD); }
+    static void setMode(Context c, String id, int mode) { prefs(c).edit().putInt("mode/" + id, mode).apply(); }
     static void remember(Context c, String id, float lufs) {
         if (valid(lufs)) prefs(c).edit().putFloat("loudness/" + id, lufs).apply();
     }
     static void forget(Context c, String id) {
-        prefs(c).edit().remove("loudness/" + id).remove("match/" + id).apply();
+        prefs(c).edit().remove("loudness/" + id).remove("mode/" + id).apply();
     }
     private static boolean valid(float lufs) { return Float.isFinite(lufs) && lufs > -70 && lufs <= 5; }
 
@@ -60,12 +61,13 @@ final class PlaybackLevels implements SharedPreferences.OnSharedPreferenceChange
         });
     }
     @Override public void onSharedPreferenceChanged(SharedPreferences prefs, String key) {
-        if (selected != null && (("match/" + selected).equals(key) || ("loudness/" + selected).equals(key))) update();
+        if (selected != null && (("mode/" + selected).equals(key) || ("loudness/" + selected).equals(key))) update();
     }
     private void update() {
         float loudness = levels.getFloat("loudness/" + selected, Float.NaN);
-        float db = selected != null && matching(context, selected) && valid(loudness)
-                ? Math.max(0, Math.min(36, TARGET_LUFS - loudness)) : 0;
+        int mode = selected == null ? ORIGINAL : mode(context, selected);
+        float db = mode != ORIGINAL && valid(loudness) ? Math.max(0, Math.min(36, TARGET_LUFS - loudness)) : 0;
+        if (mode == LOUD) db += 4f;
         processor.setDecibels(db);
     }
     void close() {
