@@ -1,0 +1,33 @@
+# LoopTok
+
+Garde le son d’une vidéo TikTok sur ton téléphone et écoute-le en boucle, même hors ligne ou écran éteint.
+
+**[Télécharger LoopTok pour Android (.apk)](https://github.com/mertioz/looptok/releases/latest/download/LoopTok.apk)**
+
+Sur Android 10 ou plus récent, ouvre le fichier téléchargé et touche **Installer**. Si Android demande une autorisation à ton navigateur, tu peux l’accorder depuis l’écran d’installation.
+
+## Utilisation
+
+1. Dans TikTok, ouvre la vidéo ou la page du son, puis touche **Partager → LoopTok**. Si LoopTok n’apparaît pas, ouvre **Plus** dans le menu de partage ou colle le lien dans LoopTok avec **+**.
+2. Retrouve l’audio dans **Mes sons** et touche **Lecture**. La boucle continue quand tu ouvres une autre application ou verrouilles l’écran. La notification multimédia permet de mettre la lecture en pause.
+3. Pour obtenir un fichier indépendant, ouvre **⋯ → Exporter l’audio**. Le bouton **+** permet aussi d’importer un fichier audio ou vidéo depuis le téléphone.
+
+Lorsqu’une vidéo ne propose pas de téléchargement, tu peux partager sa page de son. Les extraits sont sauvegardés dans le stockage privé de l’application.
+
+## Qualité et volume
+
+Pour un MP4 TikTok classique, LoopTok recopie la piste AAC avec sa configuration et son timing. Pour une page de son, l’application utilise le fichier audio que TikTok fournit. La qualité disponible dépend de la source.
+
+**Volume TikTok** ajuste le niveau pendant la lecture. Les boutons de volume du téléphone règlent le volume multimédia. Pour écouter une piste à son niveau d’origine, décoche **Volume TikTok** dans son menu **⋯**. L’export conserve le niveau de la piste enregistrée.
+
+Si tu avais déjà enregistré une vidéo avec LoopTok 1.0, partage à nouveau son lien pour actualiser sa piste audio. Son nom et sa place dans ta bibliothèque sont conservés.
+
+Avec Python et FFmpeg installés, `python tools/verify_audio.py source.mp4 export.m4a` compare le profil du codec, les canaux, la fréquence d’échantillonnage, les données audio compressées et les échantillons décodés.
+
+## Compilation
+
+Ouvre le projet dans Android Studio avec le SDK Android 36 et un JDK 17 ou 21. Pour créer un APK de développement, lance `./gradlew assembleDebug` sur macOS ou Linux, ou `.\gradlew.bat assembleDebug` sous Windows. L’APK se trouve dans `app/build/outputs/apk/debug/`. La version de développement peut cohabiter avec la version publique.
+
+## Licence
+
+Le code de LoopTok est publié sous licence MIT. Les bibliothèques et la police embarquées conservent leurs licences respectives. [Licence MIT](LICENSE) · [Crédits des composants](app/src/main/assets/licenses/NOTICE.txt)

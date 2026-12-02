@@ -1,0 +1,77 @@
+package fr.looptok.app;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
+import java.io.File;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
+/** Playback preferences and integrated loudness are independent of the saved media file. */
+@androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
+final class PlaybackLevels implements SharedPreferences.OnSharedPreferenceChangeListener {
+    private static final float TARGET_LUFS = -11f;
+    private final Context context;
+    private final PlaybackGain processor;
+    private final SharedPreferences levels;
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private String selected;
+    private Future<?> pending;
+
+    PlaybackLevels(Context context, PlaybackGain processor) {
+        this.context = context.getApplicationContext();
+        this.processor = processor;
+        levels = prefs(context);
+        levels.registerOnSharedPreferenceChangeListener(this);
+    }
+    private static SharedPreferences prefs(Context c) { return c.getSharedPreferences("audio-levels", Context.MODE_PRIVATE); }
+    static boolean matching(Context c, String id) { return prefs(c).getBoolean("match/" + id, true); }
+    static void setMatching(Context c, String id, boolean enabled) { prefs(c).edit().putBoolean("match/" + id, enabled).apply(); }
+    static void remember(Context c, String id, float lufs) {
+        if (valid(lufs)) prefs(c).edit().putFloat("loudness/" + id, lufs).apply();
+    }
+    static void forget(Context c, String id) {
+        prefs(c).edit().remove("loudness/" + id).remove("match/" + id).apply();
+    }
+    private static boolean valid(float lufs) { return Float.isFinite(lufs) && lufs > -70 && lufs <= 5; }
+
+    void select(String id) {
+        if (java.util.Objects.equals(selected, id)) return;
+        if (pending != null) pending.cancel(true);
+        selected = id;
+        update();
+        if (id == null || levels.contains("loudness/" + id)) return;
+        Library library = Library.get(context);
+        Library.Track track = library.byId(id);
+        if (track == null) return;
+        File file = library.file(track);
+        pending = worker.submit(() -> {
+            try {
+                float measured = LoudnessMeter.measure(file);
+                if (Thread.currentThread().isInterrupted()) return;
+                main.post(() -> {
+                    if (id.equals(selected) && !levels.contains("loudness/" + id))
+                        levels.edit().putFloat("loudness/" + id, measured).apply();
+                });
+            } catch (Exception ignored) { /* Play at the original level if the decoder cannot analyse this file. */ }
+        });
+    }
+    @Override public void onSharedPreferenceChanged(SharedPreferences prefs, String key) {
+        if (selected != null && (("match/" + selected).equals(key) || ("loudness/" + selected).equals(key))) update();
+    }
+    private void update() {
+        float loudness = levels.getFloat("loudness/" + selected, Float.NaN);
+        float db = selected != null && matching(context, selected) && valid(loudness)
+                ? Math.max(0, Math.min(36, TARGET_LUFS - loudness)) : 0;
+        processor.setDecibels(db);
+    }
+    void close() {
+        selected = null;
+        levels.unregisterOnSharedPreferenceChangeListener(this);
+        worker.shutdownNow();
+        main.removeCallbacksAndMessages(null);
+    }
+}

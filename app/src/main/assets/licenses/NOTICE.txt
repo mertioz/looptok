@@ -1,0 +1,32 @@
+LoopTok
+Copyright (c) 2026 mertioz. See LoopTok-MIT.txt.
+
+AndroidX, including Media3, WebKit and the Android support libraries
+Copyright The Android Open Source Project. Apache License 2.0.
+https://android.googlesource.com/platform/frameworks/support/
+https://github.com/androidx/media
+
+Guava and failureaccess, Google. Apache License 2.0.
+https://github.com/google/guava
+
+Kotlin, kotlinx.coroutines and JetBrains Java annotations, JetBrains and
+contributors. Apache License 2.0.
+https://github.com/JetBrains/kotlin
+https://github.com/Kotlin/kotlinx.coroutines
+https://github.com/JetBrains/java-annotations
+
+JSpecify, JSpecify contributors. Apache License 2.0.
+https://github.com/jspecify/jspecify
+
+See Apache-2.0.txt for the Apache License.
+
+JCodec, Copyright 2008-2019 JCodecProject. See JCodec.txt.
+https://github.com/jcodec/jcodec
+
+The K-weighting filter uses the coefficients published by libebur128.
+See libebur128.txt.
+https://github.com/jiixyj/libebur128
+
+DM Sans, Copyright 2014 The DM Sans Project Authors. SIL Open Font License 1.1.
+See the accompanying DM-Sans-LICENSE.txt in the assets directory.
+https://github.com/googlefonts/dm-fonts
