@@ -18,7 +18,7 @@ Lorsqu’une vidéo ne propose pas de téléchargement, tu peux partager sa page
 
 Pour un MP4 TikTok classique, LoopTok recopie la piste AAC avec sa configuration et son timing. Pour une page de son, l’application utilise le fichier audio que TikTok fournit. La qualité disponible dépend de la source.
 
-Les boutons du téléphone règlent le volume multimédia. Dans **⋯ → Volume de lecture**, **Standard** ajuste les sons calmes. **Renforcé** ajoute jusqu’à 4 dB de gain supplémentaire avec un limiteur de crêtes. **D’origine** restitue le niveau du fichier. Ce choix est mémorisé par son et l’export conserve toujours le niveau enregistré.
+**Renforcé (+4 dB)** est activé par défaut. Il ajuste le niveau des sons calmes et applique un gain supplémentaire avec un limiteur de crêtes. Les boutons du téléphone règlent le volume multimédia. Dans **⋯ → Volume de lecture**, **Standard** permet d’écouter sans ce gain supplémentaire et **D’origine** restitue le niveau du fichier. Le choix est mémorisé par son. L’export conserve toujours le niveau enregistré.
 
 Si tu avais déjà enregistré une vidéo avec LoopTok 1.0, partage à nouveau son lien pour actualiser sa piste audio. Son nom et sa place dans ta bibliothèque sont conservés.
 

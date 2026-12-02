@@ -29,7 +29,7 @@ final class PlaybackLevels implements SharedPreferences.OnSharedPreferenceChange
         levels.registerOnSharedPreferenceChangeListener(this);
     }
     private static SharedPreferences prefs(Context c) { return c.getSharedPreferences("audio-levels", Context.MODE_PRIVATE); }
-    static int mode(Context c, String id) { return prefs(c).getInt("mode/" + id, STANDARD); }
+    static int mode(Context c, String id) { return prefs(c).getInt("mode/" + id, LOUD); }
     static void setMode(Context c, String id, int mode) { prefs(c).edit().putInt("mode/" + id, mode).apply(); }
     static void remember(Context c, String id, float lufs) {
         if (valid(lufs)) prefs(c).edit().putFloat("loudness/" + id, lufs).apply();
