@@ -59,7 +59,7 @@ final class TikTokPage {
               ? [music, post?.music, ...(data.itemList || []).slice(0,40).map(x => x.music)]
               : [post, ...(data.itemList || []).slice(0,40)];
             const entry = candidates.find(x => x && (!requested || String(x.id) === requested.id) &&
-              (sound ? x.playUrl : x.video || x.imagePost));
+              (sound ? x.playUrl || x.play_url : x.video || x.imagePost || x.music));
             if (entry) window.__loopTokEntry = JSON.stringify({ entry, sound, page: location.href });
           }
           let previousState;

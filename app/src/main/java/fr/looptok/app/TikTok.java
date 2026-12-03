@@ -18,6 +18,8 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -37,7 +39,9 @@ final class TikTok {
     private android.webkit.CookieManager pageCookies;
     record Link(String url, String key, String id, boolean sound) {}
     record Detail(Link link, JSONObject entry) {}
-    record Media(String url, String fallbackUrl, String title, String artist, String page, String key, float loudness) {}
+    record AudioSource(List<String> urls, String title, String artist, float loudness, boolean music) {}
+    record Media(Link page, List<AudioSource> sources, Link soundPage) {}
+    record Download(AudioFiles.Audio audio, AudioSource source) {}
 
     static Link find(String text) throws IOException {
         Link link = findOrNull(text);
@@ -112,74 +116,122 @@ final class TikTok {
         }
         link = detail.link;
         JSONObject entry = detail.entry;
-        if (link.sound) return music(entry, link);
+        if (link.sound) return new Media(link, List.of(music(entry)), null);
         if (entry.optBoolean("privateItem") || entry.optBoolean("secret") || entry.optBoolean("isProhibited"))
             throw new IOException("Cette publication n’est pas accessible.");
-        JSONObject music = entry.optJSONObject("music");
-        if (entry.optJSONObject("imagePost") != null && music != null) return music(music, link);
+        JSONObject song = entry.optJSONObject("music");
+        List<AudioSource> sources = new ArrayList<>();
         JSONObject video = entry.optJSONObject("video");
-        String download = address(video, "downloadAddr");
-        if (download.isEmpty()) throw new IOException("TikTok ne propose pas cette vidéo au téléchargement. Partage sa page de son ou importe un fichier.");
-        String playback = address(video, "playAddr");
-        JSONObject volume = video.optJSONObject("volumeInfo");
-        float loudness = volume == null ? Float.NaN : (float) volume.optDouble("Loudness", Double.NaN);
-        JSONObject author = entry.optJSONObject("author");
-        String handle = author == null ? "" : author.optString("uniqueId");
-        String fallback = music == null ? "Son TikTok" : music.optString("title", "Son TikTok");
-        return new Media(playback.isEmpty() ? download : playback, download,
-                Library.clean(entry.optString("desc"), fallback), handle.isEmpty() ? "TikTok" : "@" + handle,
-                link.url, link.key, loudness);
+        if (video != null && entry.optJSONObject("imagePost") == null) {
+            List<String> urls = videoUrls(video);
+            if (!urls.isEmpty()) {
+                JSONObject volume = video.optJSONObject("volumeInfo");
+                float loudness = volume == null ? Float.NaN : (float) volume.optDouble("Loudness", Double.NaN);
+                JSONObject author = entry.optJSONObject("author");
+                String handle = author == null ? "" : author.optString("uniqueId");
+                String fallback = song == null ? "Son TikTok" : song.optString("title", "Son TikTok");
+                sources.add(new AudioSource(urls, Library.clean(entry.optString("desc"), fallback),
+                        handle.isEmpty() ? "TikTok" : "@" + handle, loudness, false));
+            }
+        }
+        if (song != null) sources.add(music(song));
+        return new Media(link, sources, soundPage(song));
     }
 
     static Detail detail(Link page, JSONObject entry, boolean sound) {
         if (entry == null) return null;
         String id = entry.optString("id");
         if (!MEDIA_ID.matcher(id).matches() || (page.id != null && (!page.id.equals(id) || page.sound != sound))) return null;
-        if (sound && address(entry, "playUrl").isEmpty()) return null;
-        if (!sound && !entry.has("video") && !entry.has("imagePost") && !entry.optBoolean("privateItem")
+        if (sound && musicUrls(entry).isEmpty()) return null;
+        if (!sound && !entry.has("video") && !entry.has("imagePost") && !entry.has("music") && !entry.optBoolean("privateItem")
                 && !entry.optBoolean("secret") && !entry.optBoolean("isProhibited")) return null;
         String referer = Uri.parse(page.url).buildUpon().clearQuery().build().toString();
         return new Detail(new Link(referer, (sound ? "sound/" : "post/") + id, id, sound), entry);
     }
 
-    private static Media music(JSONObject m, Link link) throws IOException {
-        String audio = address(m, "playUrl");
-        if (audio.isEmpty()) throw new IOException("TikTok ne fournit pas de piste audio pour ce son.");
+    private static AudioSource music(JSONObject m) {
         String artist = Library.clean(m.optString("authorName"), "TikTok");
         String title = Library.clean(m.optString("title"), "Son de " + artist);
         if (title.equalsIgnoreCase("original sound") || title.equalsIgnoreCase("son original")) title = "Son de " + artist;
-        return new Media(audio, audio, title, artist, link.url, link.key, Float.NaN);
+        return new AudioSource(musicUrls(m), title, artist, Float.NaN, true);
+    }
+
+    private static Link soundPage(JSONObject song) {
+        if (song == null) return null;
+        String id = song.optString("id");
+        if (!MEDIA_ID.matcher(id).matches()) return null;
+        Link shared = findOrNull(song.optString("shareUrl"));
+        if (shared != null && shared.sound && id.equals(shared.id)) return shared;
+        String slug = song.optString("title").replaceAll("[^\\p{L}\\p{M}\\p{N}]+", "-").replaceAll("^-|-$", "");
+        String path = Uri.encode((slug.isEmpty() ? "original-sound" : slug) + "-" + id);
+        return new Link("https://www.tiktok.com/music/" + path, "sound/" + id, id, true);
     }
 
     static JSONObject child(JSONObject obj, String... path) {
         for (String key : path) obj = obj == null ? null : obj.optJSONObject(key);
         return obj;
     }
-    private static String address(JSONObject obj, String key) {
-        if (obj == null) return "";
-        Object value = obj.opt(key);
-        if (value instanceof String text) return text;
+    private static void collectUrls(LinkedHashSet<String> urls, Object value) {
         if (value instanceof JSONObject address) {
             for (String k : List.of("UrlList", "urlList", "url_list")) {
                 if (address.optJSONArray(k) != null) { value = address.optJSONArray(k); break; }
             }
         }
-        if (value instanceof JSONArray urls) {
-            for (int i = 0; i < urls.length(); i++) {
-                String url = urls.optString(i, "");
-                if (!url.isEmpty()) return url;
+        if (value instanceof String url && !url.isEmpty()) urls.add(url);
+        if (value instanceof JSONArray list) {
+            for (int i = 0; i < list.length(); i++) {
+                if (list.opt(i) instanceof String url && !url.isEmpty()) urls.add(url);
             }
         }
-        return "";
     }
-    AudioFiles.Audio downloadAudio(Media media, File input, File output) throws IOException {
+
+    private static List<String> musicUrls(JSONObject music) {
+        LinkedHashSet<String> urls = new LinkedHashSet<>();
+        collectUrls(urls, music.opt("playUrl"));
+        collectUrls(urls, music.opt("play_url"));
+        return new ArrayList<>(urls);
+    }
+
+    private static List<String> videoUrls(JSONObject video) {
+        LinkedHashSet<String> urls = new LinkedHashSet<>();
+        collectUrls(urls, video.opt("playAddr"));
+        collectUrls(urls, video.opt("play_addr"));
+        collectUrls(urls, video.opt("downloadAddr"));
+        collectUrls(urls, video.opt("download_addr"));
+        JSONArray variants = video.optJSONArray("bitrateInfo");
+        if (variants == null) variants = video.optJSONArray("bit_rate");
+        if (variants != null) {
+            for (int i = 0; i < variants.length(); i++) {
+                JSONObject variant = variants.optJSONObject(i);
+                if (variant == null) continue;
+                collectUrls(urls, variant.opt("PlayAddr"));
+                collectUrls(urls, variant.opt("playAddr"));
+                collectUrls(urls, variant.opt("play_addr"));
+            }
+        }
+        return new ArrayList<>(urls);
+    }
+
+    Download downloadAudio(Context context, Media media, File input, File output) throws Exception {
         try {
-            return downloadAndExtract(media.url, media.page, input, output);
+            return downloadSources(media, input, output);
         } catch (IOException unavailable) {
-            if (media.url.equals(media.fallbackUrl)) throw unavailable;
-            try { return downloadAndExtract(media.fallbackUrl, media.page, input, output); }
+            if (media.soundPage == null) throw unavailable;
+            try { return downloadSources(resolve(context, media.soundPage), input, output); }
             catch (IOException fallback) { fallback.addSuppressed(unavailable); throw fallback; }
         }
+    }
+
+    private Download downloadSources(Media media, File input, File output) throws IOException {
+        IOException last = null;
+        for (AudioSource source : media.sources) {
+            for (String url : source.urls) {
+                try { return new Download(downloadAndExtract(url, media.page.url, input, output), source); }
+                catch (IOException unavailable) { last = unavailable; }
+            }
+        }
+        if (last != null) throw last;
+        throw new IOException("TikTok ne fournit aucune piste audio accessible pour cette publication.");
     }
 
     private AudioFiles.Audio downloadAndExtract(String address, String page, File input, File output) throws IOException {

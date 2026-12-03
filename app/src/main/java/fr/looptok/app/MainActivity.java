@@ -301,9 +301,9 @@ public final class MainActivity extends Activity implements Imports.Listener {
         progress.setVisibility(stage==null?View.GONE:View.VISIBLE);
         if(stage!=null) stageLabel.setText(stage);
     }
-    @Override public void onImportResult(Library.Track track,String failure) {
+    @Override public void onImportResult(Library.Track track,String status) {
         if(track==null) {
-            new AlertDialog.Builder(this).setTitle("Importation impossible").setMessage(failure)
+            new AlertDialog.Builder(this).setTitle("Importation impossible").setMessage(status)
                     .setPositiveButton("Fermer",null).setNeutralButton("Choisir un fichier",(d,w)->pick()).show();
         } else {
             if (loaded(track.id())) {
@@ -318,7 +318,7 @@ public final class MainActivity extends Activity implements Imports.Listener {
                 if(player!=null && player.getCurrentMediaItem()!=null && !loaded(track.id())) player.clearMediaItems();
                 select(track.id());
             }
-            refresh();message("Son enregistré");
+            refresh();message(status);
         }
     }
     private void addSheet() {

@@ -26,9 +26,9 @@ import java.util.concurrent.Executors;
 final class Imports {
     interface Listener {
         void onImportProgress(String stage);
-        void onImportResult(Library.Track track, String failure);
+        void onImportResult(Library.Track track, String message);
     }
-    private record Result(Library.Track track, String error) {}
+    private record Result(Library.Track track, String message) {}
     private static Imports instance;
     static synchronized Imports get(Context c) {
         if (instance == null) instance = new Imports(c.getApplicationContext());
@@ -58,7 +58,7 @@ final class Imports {
         listener.onImportProgress(pending == 0 ? null : stage);
         while (listener != null && !results.isEmpty()) {
             Result result = results.remove();
-            listener.onImportResult(result.track, result.error);
+            listener.onImportResult(result.track, result.message);
         }
     }
     private void progress(String message) {
@@ -79,8 +79,8 @@ final class Imports {
             List<Result> completed = new ArrayList<>();
             for (SharedMedia item : items) {
                 try {
-                    Library.Track track = importShared(item);
-                    if (track != null) completed.add(new Result(track, null));
+                    Result result = importShared(item);
+                    if (result != null) completed.add(result);
                 } catch (Exception e) {
                     completed.add(new Result(null, failure(e)));
                 }
@@ -102,7 +102,7 @@ final class Imports {
         return "Impossible d’importer ce son. Essaie un fichier audio ou vidéo.";
     }
 
-    private Library.Track importShared(SharedMedia item) throws Exception {
+    private Result importShared(SharedMedia item) throws Exception {
         Exception failure = null;
         if (item.link != null) {
             try { return importOne(null, item.link); }
@@ -152,14 +152,16 @@ final class Imports {
         }
     }
 
-    private Library.Track importOne(Uri uri, TikTok.Link link) throws Exception {
-        Library.Track existing = link == null ? null : library.bySource(link.key());
-        if (library.current(existing)) return existing;
+    private Result importOne(Uri uri, TikTok.Link link) throws Exception {
+        String alias = link == null ? null : link.key();
+        Library.Track existing = library.bySource(alias);
+        if (library.current(existing)) return new Result(existing, "Son déjà enregistré");
         File input = File.createTempFile("looptok-import-", ".source", context.getCacheDir());
         File output = null;
         try {
             output = File.createTempFile("looptok-import-", ".audio", context.getCacheDir());
             String name, artist = null, canonical = null;
+            String message = "Son enregistré";
             AudioFiles.Audio audio;
             float loudness = Float.NaN;
             if (uri != null) {
@@ -177,20 +179,30 @@ final class Imports {
                 progress("Ouverture du lien TikTok…");
                 TikTok client = new TikTok();
                 TikTok.Media media = client.resolve(context, link);
-                canonical = media.key();
+                canonical = media.page().key();
                 Library.Track canonicalTrack = library.bySource(canonical);
                 if (canonicalTrack != null) existing = canonicalTrack;
-                if (library.current(existing)) return existing;
+                if (library.current(existing)) return new Result(existing, "Son déjà enregistré");
                 progress("Téléchargement du son…");
-                audio = client.downloadAudio(media, input, output);
-                name = media.title();
-                artist = media.artist();
-                loudness = media.loudness();
+                TikTok.Download download = client.downloadAudio(context, media, input, output);
+                audio = download.audio();
+                TikTok.AudioSource source = download.source();
+                name = source.title();
+                artist = source.artist();
+                loudness = source.loudness();
+                if (source.music() && !media.page().sound()) {
+                    // A soundtrack can differ from the clip. Keep their library identities separate.
+                    alias = null;
+                    canonical = media.soundPage() == null ? null : media.soundPage().key();
+                    existing = library.bySource(canonical);
+                    if (library.current(existing)) return new Result(existing, "Son associé déjà enregistré");
+                    message = "Son associé enregistré";
+                }
             }
             Library.Track saved = library.save(audio.file(), audio.ext(), audio.duration(), name, artist == null ? audio.artist() : artist, existing,
-                    link == null ? null : link.key(), canonical);
+                    alias, canonical);
             PlaybackLevels.remember(context, saved.id(), loudness);
-            return saved;
+            return new Result(saved, message);
         } finally {
             input.delete();
             if (output != null) output.delete();

@@ -12,7 +12,7 @@ Sur Android 10 ou plus récent, ouvre le fichier téléchargé et touche **Insta
 2. Retrouve l’audio dans **Mes sons** et touche **Lecture**. La boucle continue quand tu ouvres une autre application ou verrouilles l’écran. La notification multimédia permet de mettre la lecture en pause.
 3. Pour obtenir un fichier indépendant, ouvre **⋯ → Exporter l’audio**. Le bouton **+** permet aussi d’importer un fichier audio ou vidéo depuis le téléphone.
 
-Lorsqu’une vidéo ne propose pas de téléchargement, tu peux partager sa page de son. Les extraits sont sauvegardés dans le stockage privé de l’application.
+Tu peux partager une vidéo publique même si TikTok n’affiche pas « Enregistrer la vidéo ». LoopTok essaie d’abord de conserver le son tel qu’on l’entend dans la vidéo, voix et montage compris. Si cette piste est inaccessible, l’app cherche le son associé et affiche **Son associé enregistré**. Cette piste peut avoir une durée différente ou ne pas inclure les voix ajoutées au montage. Les extraits sont sauvegardés dans le stockage privé de l’application.
 
 ## Qualité et volume
 
