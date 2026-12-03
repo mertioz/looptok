@@ -126,18 +126,11 @@ public final class MainActivity extends Activity implements Imports.Listener {
         super.onNewIntent(intent); setIntent(intent); receive(intent);
     }
     private void receive(Intent intent) {
-        if(intent==null || !Intent.ACTION_SEND.equals(intent.getAction())) return;
-        Uri file=intent.getParcelableExtra(Intent.EXTRA_STREAM);
-        CharSequence raw=intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
-        ClipData clip=intent.getClipData();
-        if(clip!=null) for(int i=0;i<clip.getItemCount();i++) {
-            ClipData.Item item=clip.getItemAt(i);
-            if(file==null && item.getUri()!=null && "content".equals(item.getUri().getScheme())) file=item.getUri();
-            if(raw==null && item.getText()!=null) raw=item.getText();
-            if(raw==null && item.getUri()!=null && "https".equals(item.getUri().getScheme())) raw=item.getUri().toString();
-        }
+        if (intent == null || !(Intent.ACTION_SEND.equals(intent.getAction())
+                || Intent.ACTION_SEND_MULTIPLE.equals(intent.getAction()))) return;
+        List<SharedMedia> items = SharedMedia.read(intent);
         setIntent(new Intent(this,MainActivity.class).setAction(Intent.ACTION_MAIN));
-        imports.add(file,raw==null ? null : raw.toString());
+        imports.add(items);
     }
     @Override protected void onStart() {
         super.onStart(); started=true;

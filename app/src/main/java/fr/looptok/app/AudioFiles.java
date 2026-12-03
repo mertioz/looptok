@@ -66,7 +66,7 @@ final class AudioFiles {
             if (hasVideo && MediaFormat.MIMETYPE_AUDIO_AAC.equals(mime) && isMp4(input)) {
                 try {
                     if (Mp4Audio.copy(input, output)) return new Audio(output, "m4a", duration, title, artist);
-                } catch (RuntimeException unsupportedLayout) {
+                } catch (IOException | RuntimeException unsupportedLayout) {
                     // The platform muxer also handles fragmented MP4 and other container layouts.
                 }
             }

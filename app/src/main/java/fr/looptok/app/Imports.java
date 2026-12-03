@@ -13,9 +13,13 @@ import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -61,31 +65,94 @@ final class Imports {
         main.post(() -> { stage = message; publish(); });
     }
     void add(Uri file, String text) {
+        SharedMedia item = new SharedMedia();
+        if (file != null) item.files.add(file);
+        item.link = TikTok.findOrNull(text);
+        add(List.of(item));
+    }
+
+    void add(List<SharedMedia> items) {
         pending++;
         if (pending == 1) stage = "Importation du son…";
         publish();
         queue.execute(() -> {
-            Result result;
-            try { result = new Result(importOne(file, text), null); }
-            catch (Exception e) {
-                Log.w("LoopTokImport", "Import failed: " + e.getClass().getSimpleName());
-                String message;
-                if (e instanceof UnknownHostException || e instanceof SocketTimeoutException)
-                    message = "Connexion à TikTok impossible. Vérifie ta connexion puis réessaie.";
-                else if (e instanceof FileNotFoundException || e instanceof SecurityException)
-                    message = "Ce fichier est inaccessible. Choisis-le à nouveau dans Fichiers.";
-                else if (e instanceof IOException && e.getMessage() != null && e.getMessage().matches("^(TikTok|La |Le |L’|Ce |Cette |Partage|Impossible|Stockage|Piste|Encodage).*"))
-                    message = e.getMessage();
-                else message = "Impossible d’importer ce son. Essaie un fichier audio ou vidéo.";
-                result = new Result(null, message);
+            List<Result> completed = new ArrayList<>();
+            for (SharedMedia item : items) {
+                try {
+                    Library.Track track = importShared(item);
+                    if (track != null) completed.add(new Result(track, null));
+                } catch (Exception e) {
+                    completed.add(new Result(null, failure(e)));
+                }
             }
-            Result complete = result;
-            main.post(() -> { pending--; results.add(complete); publish(); });
+            if (completed.isEmpty()) completed.add(new Result(null,
+                    "Ce partage ne contient ni lien TikTok ni fichier audio ou vidéo."));
+            main.post(() -> { pending--; results.addAll(completed); publish(); });
         });
     }
 
-    private Library.Track importOne(Uri uri, String text) throws Exception {
-        TikTok.Link link = uri == null ? TikTok.find(text) : null;
+    private static String failure(Exception e) {
+        Log.w("LoopTokImport", "Import failed: " + e.getClass().getSimpleName());
+        if (e instanceof UnknownHostException || e instanceof SocketTimeoutException)
+            return "Connexion à TikTok impossible. Vérifie ta connexion puis réessaie.";
+        if (e instanceof FileNotFoundException || e instanceof SecurityException)
+            return "Ce fichier est inaccessible. Choisis-le à nouveau dans Fichiers.";
+        if (e instanceof IOException && e.getMessage() != null && e.getMessage().matches("^(TikTok|La |Le |L’|Ce |Cette |Partage|Impossible|Stockage|Piste|Encodage).*"))
+            return e.getMessage();
+        return "Impossible d’importer ce son. Essaie un fichier audio ou vidéo.";
+    }
+
+    private Library.Track importShared(SharedMedia item) throws Exception {
+        Exception failure = null;
+        if (item.link != null) {
+            try { return importOne(null, item.link); }
+            catch (IOException e) { failure = e; }
+        }
+        for (Uri file : item.files) {
+            try {
+                String type = contentType(file);
+                if (type.startsWith("image/")) continue;
+                if (type.startsWith("text/")) {
+                    TikTok.Link link = attachedLink(file, type.startsWith("text/html"));
+                    if (link != null && (item.link == null || !item.link.url().equals(link.url())))
+                        return importOne(null, link);
+                    continue;
+                }
+                return importOne(file, null);
+            } catch (IOException | SecurityException e) {
+                if (failure == null) failure = e;
+            }
+        }
+        if (failure != null) throw failure;
+        return null;
+    }
+
+    private String contentType(Uri file) {
+        try {
+            String type = context.getContentResolver().getType(file);
+            return type == null ? "" : type;
+        } catch (RuntimeException ignored) {
+            return "";
+        }
+    }
+
+    private TikTok.Link attachedLink(Uri file, boolean html) throws IOException {
+        try (InputStream stream = context.getContentResolver().openInputStream(file)) {
+            if (stream == null) throw new FileNotFoundException();
+            InputStreamReader reader = new InputStreamReader(stream, StandardCharsets.UTF_8);
+            char[] buffer = new char[2048];
+            StringBuilder text = new StringBuilder();
+            int limit = 64 * 1024;
+            while (text.length() < limit) {
+                int count = reader.read(buffer, 0, Math.min(buffer.length, limit - text.length()));
+                if (count < 0) break;
+                text.append(buffer, 0, count);
+            }
+            return SharedMedia.linkIn(text, html);
+        }
+    }
+
+    private Library.Track importOne(Uri uri, TikTok.Link link) throws Exception {
         Library.Track existing = link == null ? null : library.bySource(link.key());
         if (library.current(existing)) return existing;
         File input = File.createTempFile("looptok-import-", ".source", context.getCacheDir());
@@ -93,6 +160,7 @@ final class Imports {
         try {
             output = File.createTempFile("looptok-import-", ".audio", context.getCacheDir());
             String name, artist = null, canonical = null;
+            AudioFiles.Audio audio;
             float loudness = Float.NaN;
             if (uri != null) {
                 if (!"content".equals(uri.getScheme())) throw new IOException("Ce type de partage est incompatible.");
@@ -102,6 +170,9 @@ final class Imports {
                     if (stream == null) throw new FileNotFoundException();
                     AudioFiles.copy(stream, out, AudioFiles.MAX_INPUT);
                 }
+                progress("Enregistrement de l’audio…");
+                audio = AudioFiles.extract(input, output);
+                name = Library.clean(audio.title(), name);
             } else {
                 progress("Ouverture du lien TikTok…");
                 TikTok client = new TikTok();
@@ -111,14 +182,11 @@ final class Imports {
                 if (canonicalTrack != null) existing = canonicalTrack;
                 if (library.current(existing)) return existing;
                 progress("Téléchargement du son…");
-                client.download(media, input);
+                audio = client.downloadAudio(media, input, output);
                 name = media.title();
                 artist = media.artist();
                 loudness = media.loudness();
             }
-            progress("Enregistrement de l’audio…");
-            AudioFiles.Audio audio = AudioFiles.extract(input, output);
-            if (uri != null) name = Library.clean(audio.title(), name);
             Library.Track saved = library.save(audio.file(), audio.ext(), audio.duration(), name, artist == null ? audio.artist() : artist, existing,
                     link == null ? null : link.key(), canonical);
             PlaybackLevels.remember(context, saved.id(), loudness);

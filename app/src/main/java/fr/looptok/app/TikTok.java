@@ -1,6 +1,9 @@
 package fr.looptok.app;
 
 import android.content.Context;
+import android.net.Uri;
+import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
@@ -12,6 +15,7 @@ import java.net.CookieManager;
 import java.net.CookiePolicy;
 import java.net.HttpURLConnection;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -23,16 +27,27 @@ import java.util.zip.GZIPInputStream;
 
 final class TikTok {
     static final String AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36";
-    private static final Pattern LINK = Pattern.compile("(?i)\\b(?:https?://)?(?:[a-z0-9-]+\\.)*tiktok\\.com/[^\\s<>\\x22]+");
+    private static final Pattern LINK = Pattern.compile("(?i)\\b(?:https?://)?(?:[a-z0-9-]+\\.)*tiktok\\.com/[^\\s\\p{Z}\\p{Cf}<>\\x22]+");
+    private static final Pattern MEDIA_ID = Pattern.compile("[0-9]{10,22}");
+    private static final Pattern CONTENT_RANGE = Pattern.compile("bytes 0-(\\d+)/(\\d+)", Pattern.CASE_INSENSITIVE);
     private static final Pattern POST = Pattern.compile("/(?:video|photo|v)/(\\d{10,22})(?:[/.]|$)");
-    private static final Pattern SOUND = Pattern.compile("/(?:music|sound)/(?:[^/]*-)?(\\d{10,22})(?:/|$)");
+    private static final Pattern SOUND = Pattern.compile("/(?:music|sound)/(?:[^/]*-)?(\\d{10,22})(?:[/.]|$)");
     private static final Pattern STATE = Pattern.compile("<script\\b[^>]*\\bid=[\"']__UNIVERSAL_DATA_FOR_REHYDRATION__[\"'][^>]*>(.*?)</script>", Pattern.DOTALL);
     private final CookieManager cookies = new CookieManager(null, CookiePolicy.ACCEPT_ORIGINAL_SERVER);
+    private android.webkit.CookieManager pageCookies;
     record Link(String url, String key, String id, boolean sound) {}
+    record Detail(Link link, JSONObject entry) {}
     record Media(String url, String fallbackUrl, String title, String artist, String page, String key, float loudness) {}
 
     static Link find(String text) throws IOException {
-        Matcher m = LINK.matcher(text == null ? "" : text);
+        Link link = findOrNull(text);
+        if (link != null) return link;
+        throw new IOException("Partage le lien d’un son ou d’une vidéo TikTok.");
+    }
+
+    static Link findOrNull(String text) {
+        if (text == null) return null;
+        Matcher m = LINK.matcher(text);
         while (m.find()) {
             String s = m.group().replaceFirst("[)\\]}>.,;!?'»’…]+$", "");
             if (!s.toLowerCase(Locale.ROOT).startsWith("http")) s = "https://" + s;
@@ -41,7 +56,7 @@ final class TikTok {
                 if (allowed(url, false)) return identify(url);
             } catch (Exception ignored) {}
         }
-        throw new IOException("Partage le lien d’un son ou d’une vidéo TikTok.");
+        return null;
     }
 
     private static Link identify(URL url) {
@@ -49,9 +64,25 @@ final class TikTok {
         Matcher sound = SOUND.matcher(path), post = POST.matcher(path);
         boolean isSound = sound.find();
         String id = isSound ? sound.group(1) : post.find() ? post.group(1) : null;
-        // Share tracking parameters do not identify the media. The short path itself stays intact.
+        // Some mobile share links carry the item ID or redirect information in the query.
+        if (id == null && url.getQuery() != null) {
+            Uri uri = Uri.parse(url.toExternalForm());
+            for (String param : List.of("item_id", "share_item_id", "modal_id", "music_id")) {
+                String value = uri.getQueryParameter(param);
+                if (value != null && MEDIA_ID.matcher(value).matches()) {
+                    id = value;
+                    isSound = param.equals("music_id");
+                    break;
+                }
+            }
+        }
         String clean = "https://" + url.getHost().toLowerCase(Locale.ROOT) + path;
-        return new Link(clean, id == null ? clean : (isSound ? "sound/" : "post/") + id, id, isSound);
+        String request = url.getQuery() == null ? clean : clean + "?" + url.getQuery();
+        String key = id == null ? clean : (isSound ? "sound/" : "post/") + id;
+        // Only a short code identifies the item before the redirect, never a generic query route.
+        if (id == null && url.getQuery() != null && !(path.startsWith("/t/") ||
+                (url.getHost().matches("(?i)v[mt]\\.tiktok\\.com") && path.length() > 1))) key = null;
+        return new Link(request, key, id, isSound);
     }
 
     Media resolve(Context context, Link input) throws Exception {
@@ -59,24 +90,28 @@ final class TikTok {
         String html;
         Link link;
         try {
-            link = identify(conn.getURL());
+            Link destination = identify(conn.getURL());
+            link = input.id != null && (!input.id.equals(destination.id) || input.sound != destination.sound) ? input : destination;
             try (InputStream in = stream(conn)) { html = readText(in); }
         } finally { conn.disconnect(); }
-        if (link.id == null) {
-            if (input.id != null) link = input;
-            else throw new IOException("Ce lien ne mène pas à un son ou à une vidéo TikTok accessible.");
-        }
-        JSONObject entry = null;
+        Detail detail = null;
         Matcher match = STATE.matcher(html);
         if (match.find()) {
-            JSONObject scope = new JSONObject(match.group(1)).optJSONObject("__DEFAULT_SCOPE__");
-            if (scope != null && link.sound) entry = child(scope, "webapp.music-detail", "musicInfo", "music");
-            if (scope != null && !link.sound) entry = child(scope, "webapp.video-detail", "itemInfo", "itemStruct");
+            try {
+                JSONObject scope = new JSONObject(match.group(1)).optJSONObject("__DEFAULT_SCOPE__");
+                detail = detail(link, child(scope, "webapp.video-detail", "itemInfo", "itemStruct"), false);
+                if (detail == null) detail = detail(link, child(scope, "webapp.music-detail", "musicInfo", "music"), true);
+            } catch (JSONException ignored) { /* The web player can also publish the page data after loading. */ }
         }
-        if (entry == null || !link.id.equals(entry.optString("id"))) entry = TikTokPage.read(context, link);
-        if (entry == null || !link.id.equals(entry.optString("id"))) {
+        if (detail == null) {
+            detail = TikTokPage.read(context, link);
+            if (detail != null) pageCookies = android.webkit.CookieManager.getInstance();
+        }
+        if (detail == null) {
             throw new IOException("TikTok ne donne pas accès à ce média. Tu peux aussi importer un fichier audio ou vidéo.");
         }
+        link = detail.link;
+        JSONObject entry = detail.entry;
         if (link.sound) return music(entry, link);
         if (entry.optBoolean("privateItem") || entry.optBoolean("secret") || entry.optBoolean("isProhibited"))
             throw new IOException("Cette publication n’est pas accessible.");
@@ -94,6 +129,17 @@ final class TikTok {
         return new Media(playback.isEmpty() ? download : playback, download,
                 Library.clean(entry.optString("desc"), fallback), handle.isEmpty() ? "TikTok" : "@" + handle,
                 link.url, link.key, loudness);
+    }
+
+    static Detail detail(Link page, JSONObject entry, boolean sound) {
+        if (entry == null) return null;
+        String id = entry.optString("id");
+        if (!MEDIA_ID.matcher(id).matches() || (page.id != null && (!page.id.equals(id) || page.sound != sound))) return null;
+        if (sound && address(entry, "playUrl").isEmpty()) return null;
+        if (!sound && !entry.has("video") && !entry.has("imagePost") && !entry.optBoolean("privateItem")
+                && !entry.optBoolean("secret") && !entry.optBoolean("isProhibited")) return null;
+        String referer = Uri.parse(page.url).buildUpon().clearQuery().build().toString();
+        return new Detail(new Link(referer, (sound ? "sound/" : "post/") + id, id, sound), entry);
     }
 
     private static Media music(JSONObject m, Link link) throws IOException {
@@ -115,25 +161,49 @@ final class TikTok {
         if (value instanceof String text) return text;
         if (value instanceof JSONObject address) {
             for (String k : List.of("UrlList", "urlList", "url_list")) {
-                if (address.optJSONArray(k) != null) return address.optJSONArray(k).optString(0, "");
+                if (address.optJSONArray(k) != null) { value = address.optJSONArray(k); break; }
+            }
+        }
+        if (value instanceof JSONArray urls) {
+            for (int i = 0; i < urls.length(); i++) {
+                String url = urls.optString(i, "");
+                if (!url.isEmpty()) return url;
             }
         }
         return "";
     }
-    void download(Media media, File target) throws Exception {
-        HttpURLConnection conn;
+    AudioFiles.Audio downloadAudio(Media media, File input, File output) throws IOException {
         try {
-            conn = open(media.url, true, media.page);
+            return downloadAndExtract(media.url, media.page, input, output);
         } catch (IOException unavailable) {
             if (media.url.equals(media.fallbackUrl)) throw unavailable;
-            conn = open(media.fallbackUrl, true, media.page);
+            try { return downloadAndExtract(media.fallbackUrl, media.page, input, output); }
+            catch (IOException fallback) { fallback.addSuppressed(unavailable); throw fallback; }
         }
+    }
+
+    private AudioFiles.Audio downloadAndExtract(String address, String page, File input, File output) throws IOException {
+        HttpURLConnection conn = open(address, true, page);
         try {
-            if (conn.getContentLengthLong() > AudioFiles.MAX_INPUT) throw new IOException("Ce fichier dépasse la limite de 512 Mo.");
-            try (InputStream in = stream(conn); FileOutputStream out = new FileOutputStream(target)) {
+            long expected = conn.getContentLengthLong();
+            if (expected > AudioFiles.MAX_INPUT) throw new IOException("Ce fichier dépasse la limite de 512 Mo.");
+            String type = conn.getContentType();
+            if (type != null && (type.startsWith("text/html") || type.contains("json")))
+                throw new IOException("TikTok a renvoyé une page à la place du média.");
+            try (InputStream in = stream(conn); FileOutputStream out = new FileOutputStream(input)) {
                 AudioFiles.copy(in, out, AudioFiles.MAX_INPUT);
             }
+            if (conn.getResponseCode() == HttpURLConnection.HTTP_PARTIAL) {
+                String range = conn.getHeaderField("Content-Range");
+                Matcher bytes = CONTENT_RANGE.matcher(range == null ? "" : range);
+                if (!bytes.matches() || !Long.toString(input.length() - 1).equals(bytes.group(1))
+                        || !Long.toString(input.length()).equals(bytes.group(2)))
+                    throw new IOException("Le téléchargement du média est incomplet.");
+            }
+            if (expected >= 0 && conn.getContentEncoding() == null && input.length() != expected)
+                throw new IOException("Le téléchargement du média est incomplet.");
         } finally { conn.disconnect(); }
+        return AudioFiles.extract(input, output);
     }
 
     private static boolean host(String h, String parent) { return h.equals(parent) || h.endsWith("." + parent); }
@@ -148,7 +218,7 @@ final class TikTok {
                 || host(h,"akamaized.net") || host(h,"byteoversea.net");
     }
 
-    private HttpURLConnection open(String address, boolean media, String referer) throws Exception {
+    private HttpURLConnection open(String address, boolean media, String referer) throws IOException {
         URL url = new URL(address);
         for (int i = 0; i < 9; i++) {
             if (!allowed(url, media)) throw new IOException("L’adresse fournie par TikTok n’est pas prise en charge.");
@@ -167,8 +237,20 @@ final class TikTok {
                 for (Map.Entry<String,List<String>> h : cookies.get(uri, Map.of()).entrySet()) {
                     if (!h.getValue().isEmpty()) c.setRequestProperty(h.getKey(), String.join("; ", h.getValue()));
                 }
+                // The web player may have established the session that issued the media URL.
+                if (pageCookies != null) {
+                    String scoped = pageCookies.getCookie(url.toExternalForm());
+                    if (scoped != null && !scoped.isEmpty()) c.setRequestProperty("Cookie", scoped);
+                }
                 int status = c.getResponseCode();
                 cookies.put(uri, c.getHeaderFields());
+                if (pageCookies != null) {
+                    for (Map.Entry<String,List<String>> header : c.getHeaderFields().entrySet()) {
+                        if ("Set-Cookie".equalsIgnoreCase(header.getKey())) {
+                            for (String cookie : header.getValue()) pageCookies.setCookie(url.toExternalForm(), cookie);
+                        }
+                    }
+                }
                 if (status >= 300 && status < 400 && c.getHeaderField("Location") != null) {
                     url = new URL(url, c.getHeaderField("Location"));
                     c.disconnect();
@@ -177,7 +259,10 @@ final class TikTok {
                 if (status < 200 || status >= 300) throw new IOException(status == 404 || status == 410
                         ? "Ce média TikTok n’est plus disponible." : "TikTok n’a pas rendu ce média accessible (" + status + ").");
                 return c;
-            } catch (Exception e) { c.disconnect(); throw e; }
+            } catch (URISyntaxException invalid) {
+                c.disconnect();
+                throw new IOException("L’adresse fournie par TikTok est illisible.", invalid);
+            } catch (IOException | RuntimeException e) { c.disconnect(); throw e; }
         }
         throw new IOException("Le lien partagé contient trop de redirections.");
     }
