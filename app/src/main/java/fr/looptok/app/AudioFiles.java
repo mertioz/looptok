@@ -156,42 +156,54 @@ final class AudioFiles {
     /** Preserve PCM precision for containers which need decoding, including float and 24-bit audio. */
     private static final class WaveOutput implements PcmDecoder.Output {
         private final RandomAccessFile file;
-        private int channels, rate, encoding, bytes;
+        private WaveFormat format;
         private long length;
 
         WaveOutput(RandomAccessFile file) { this.file = file; }
 
-        @Override public void format(MediaFormat format) throws IOException {
-            int newChannels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
-            int newRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE);
-            int newEncoding = format.getInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT);
-            if (length > 0 && (channels != newChannels || rate != newRate || encoding != newEncoding))
+        @Override public void format(MediaFormat output) throws IOException {
+            WaveFormat next = WaveFormat.from(output);
+            if (length > 0 && !next.equals(format))
                 throw new IOException("Le format change au milieu de la piste.");
-            channels = newChannels;
-            rate = newRate;
-            encoding = newEncoding;
-            bytes = PcmDecoder.bytesPerSample(encoding);
+            format = next;
         }
 
         @Override public void samples(ByteBuffer data) throws IOException {
+            if (data.remaining() % format.frameSize() != 0) throw new IOException("Piste audio endommagée.");
             length += data.remaining();
             if (length > MAX_INPUT) throw new IOException("La piste décompressée dépasse 512 Mo.");
             while (data.hasRemaining()) file.getChannel().write(data);
         }
 
         long finish() throws IOException {
-            if (length == 0 || channels <= 0 || rate <= 0) throw new IOException("La piste audio est vide.");
+            if (length == 0) throw new IOException("La piste audio est vide.");
+            if ((length & 1) != 0) file.write(0);
+            file.seek(0);
+            file.write(format.header(length));
+            return length * 1000L / ((long) format.rate() * format.frameSize());
+        }
+    }
+
+    record WaveFormat(int rate, int channels, int encoding, int bytes) {
+        static WaveFormat from(MediaFormat format) throws IOException {
+            int channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
+            int rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE);
+            int encoding = format.getInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT);
+            if (channels < 1 || channels > 32 || rate <= 0) throw new IOException("Format audio incompatible.");
+            return new WaveFormat(rate, channels, encoding, PcmDecoder.bytesPerSample(encoding));
+        }
+
+        int frameSize() { return channels * bytes; }
+
+        byte[] header(long dataSize) {
             int align = channels * bytes;
-            int padding = (int) (length & 1);
-            if (padding != 0) file.write(0);
+            int padding = (int) (dataSize & 1);
             ByteBuffer h = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN);
-            h.putInt(0x46464952).putInt((int) length + padding + 36).putInt(0x45564157).putInt(0x20746d66);
+            h.putInt(0x46464952).putInt((int) dataSize + padding + 36).putInt(0x45564157).putInt(0x20746d66);
             h.putInt(16).putShort((short) (encoding == AudioFormat.ENCODING_PCM_FLOAT ? 3 : 1));
             h.putShort((short) channels).putInt(rate).putInt(rate * align).putShort((short) align);
-            h.putShort((short) (bytes * 8)).putInt(0x61746164).putInt((int) length);
-            file.seek(0);
-            file.write(h.array());
-            return length * 1000L / ((long) rate * align);
+            h.putShort((short) (bytes * 8)).putInt(0x61746164).putInt((int) dataSize);
+            return h.array();
         }
     }
 }

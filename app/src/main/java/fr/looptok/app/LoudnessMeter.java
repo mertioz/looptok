@@ -1,7 +1,6 @@
 package fr.looptok.app;
 
 import android.media.AudioFormat;
-import android.media.MediaExtractor;
 import android.media.MediaFormat;
 
 import java.io.File;
@@ -20,21 +19,9 @@ final class LoudnessMeter implements PcmDecoder.Output {
     private double energy;
 
     static float measure(File file) throws IOException {
-        MediaExtractor extractor = new MediaExtractor();
-        try {
-            extractor.setDataSource(file.getAbsolutePath());
-            for (int i = 0; i < extractor.getTrackCount(); i++) {
-                MediaFormat format = extractor.getTrackFormat(i);
-                String type = format.getString(MediaFormat.KEY_MIME);
-                if (type != null && type.startsWith("audio/")) {
-                    extractor.selectTrack(i);
-                    LoudnessMeter meter = new LoudnessMeter();
-                    PcmDecoder.decode(extractor, format, meter);
-                    return meter.integrated();
-                }
-            }
-            return Float.NaN;
-        } finally { extractor.release(); }
+        LoudnessMeter meter = new LoudnessMeter();
+        PcmDecoder.decode(file, meter);
+        return meter.integrated();
     }
 
     @Override public void format(MediaFormat format) throws IOException {
@@ -65,13 +52,7 @@ final class LoudnessMeter implements PcmDecoder.Output {
     @Override public void samples(ByteBuffer pcm) {
         while (pcm.remaining() >= frameBytes) {
             for (int c = 0; c < channels; c++) {
-                double sample = switch (encoding) {
-                    case AudioFormat.ENCODING_PCM_FLOAT -> pcm.getFloat();
-                    case AudioFormat.ENCODING_PCM_32BIT -> pcm.getInt() / 2147483648.0;
-                    case AudioFormat.ENCODING_PCM_24BIT_PACKED -> ((pcm.get() & 255) | ((pcm.get() & 255) << 8) | (pcm.get() << 16)) / 8388608.0;
-                    case AudioFormat.ENCODING_PCM_8BIT -> ((pcm.get() & 255) - 128) / 128.0;
-                    default -> pcm.getShort() / 32768.0;
-                };
+                double sample = PcmDecoder.sample(pcm, encoding);
                 double filtered = highPass[c].apply(shelf[c].apply(sample));
                 energy += weights[c] * filtered * filtered;
             }

@@ -20,23 +20,29 @@ public final class PlaybackService extends MediaSessionService {
     private PlaybackLevels levels;
 
     @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
-    @Override public void onCreate() {
-        super.onCreate();
-        PlaybackGain gain = new PlaybackGain();
-        levels = new PlaybackLevels(this, gain);
-        DefaultRenderersFactory renderers = new DefaultRenderersFactory(this) {
+    static ExoPlayer newPlayer(Context context, PlaybackGain gain) {
+        DefaultRenderersFactory renderers = new DefaultRenderersFactory(context) {
             @Override protected AudioSink buildAudioSink(Context context, boolean floatOutput, boolean audioTrackParams) {
                 return new DefaultAudioSink.Builder(context)
                         .setAudioProcessors(new AudioProcessor[]{gain}).build();
             }
         };
-        ExoPlayer player = new ExoPlayer.Builder(this, renderers)
+        ExoPlayer player = new ExoPlayer.Builder(context, renderers)
                 .setAudioAttributes(new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
                         .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
                 .setWakeMode(C.WAKE_MODE_LOCAL)
                 .setHandleAudioBecomingNoisy(true)
                 .build();
         player.setRepeatMode(Player.REPEAT_MODE_ONE);
+        return player;
+    }
+
+    @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
+    @Override public void onCreate() {
+        super.onCreate();
+        PlaybackGain gain = new PlaybackGain();
+        levels = new PlaybackLevels(this, gain);
+        ExoPlayer player = newPlayer(this, gain);
         player.addListener(new Player.Listener() {
             @Override public void onMediaItemTransition(MediaItem item, int reason) {
                 levels.select(item == null ? null : item.mediaId);

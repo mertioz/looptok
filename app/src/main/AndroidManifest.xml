@@ -30,6 +30,8 @@
                 <data android:host="*.tiktok.com"/>
             </intent-filter>
         </activity>
+        <activity android:name=".SoundEditorActivity" android:exported="false"
+            android:label="Éditeur de son" android:windowSoftInputMode="adjustResize"/>
         <service android:name=".PlaybackService" android:foregroundServiceType="mediaPlayback" android:exported="true">
             <intent-filter>
                 <action android:name="androidx.media3.session.MediaSessionService"/>

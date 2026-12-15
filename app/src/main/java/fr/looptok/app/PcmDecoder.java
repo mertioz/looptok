@@ -6,6 +6,7 @@ import android.media.MediaExtractor;
 import android.media.MediaFormat;
 import android.os.SystemClock;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.nio.ByteBuffer;
@@ -27,7 +28,56 @@ final class PcmDecoder {
         };
     }
 
+    static double sample(ByteBuffer pcm, int encoding) {
+        return switch (encoding) {
+            case AudioFormat.ENCODING_PCM_FLOAT -> pcm.getFloat();
+            case AudioFormat.ENCODING_PCM_32BIT -> pcm.getInt() / 2147483648.0;
+            case AudioFormat.ENCODING_PCM_24BIT_PACKED ->
+                    ((pcm.get() & 255) | ((pcm.get() & 255) << 8) | (pcm.get() << 16)) / 8388608.0;
+            case AudioFormat.ENCODING_PCM_8BIT -> ((pcm.get() & 255) - 128) / 128.0;
+            default -> pcm.getShort() / 32768.0;
+        };
+    }
+
+    static void decode(File file, Output sink) throws IOException {
+        MediaExtractor extractor = new MediaExtractor();
+        try {
+            extractor.setDataSource(file.getAbsolutePath());
+            for (int i = 0; i < extractor.getTrackCount(); i++) {
+                MediaFormat format = extractor.getTrackFormat(i);
+                String type = format.getString(MediaFormat.KEY_MIME);
+                if (type != null && type.startsWith("audio/")) {
+                    extractor.selectTrack(i);
+                    decode(extractor, format, sink);
+                    return;
+                }
+            }
+            throw new IOException("Ce fichier ne contient aucune piste audio.");
+        } finally { extractor.release(); }
+    }
+
+    private static void readRaw(MediaExtractor extractor, MediaFormat format, Output sink) throws IOException {
+        sink.format(format);
+        ByteBuffer data = ByteBuffer.allocateDirect(65536).order(ByteOrder.LITTLE_ENDIAN);
+        while (extractor.getSampleTrackIndex() >= 0) {
+            if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
+            long size = extractor.getSampleSize();
+            if (size > 16 * 1024 * 1024) throw new IOException("Piste audio endommagée.");
+            if (size > data.capacity()) data = ByteBuffer.allocateDirect((int) size).order(ByteOrder.LITTLE_ENDIAN);
+            data.clear();
+            int count = extractor.readSampleData(data, 0);
+            if (count < 0) break;
+            data.position(0).limit(count);
+            sink.samples(data);
+            if (!extractor.advance()) break;
+        }
+    }
+
     static void decode(MediaExtractor extractor, MediaFormat format, Output sink) throws IOException {
+        if (MediaFormat.MIMETYPE_AUDIO_RAW.equals(format.getString(MediaFormat.KEY_MIME))) {
+            readRaw(extractor, format, sink);
+            return;
+        }
         MediaCodec decoder = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME));
         try {
             decoder.configure(format, null, null, 0);

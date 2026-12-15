@@ -120,13 +120,44 @@ final class Library extends SQLiteOpenHelper {
         return id.toString();
     }
 
-    synchronized Track save(File audio, String ext, long duration, String title, String artist, Track previous, String... sources) throws Exception {
-        String hash = digest(audio);
+    Track save(File audio, String ext, long duration, String title, String artist, Track previous, String... sources) throws Exception {
+        return store(audio, digest(audio), ext, duration, title, artist, previous, SaveMode.IMPORT, sources);
+    }
+
+    Track saveEdit(File audio, long duration, Track source, boolean copy) throws Exception {
+        return store(audio, digest(audio), "wav", duration, source.title, source.artist, source,
+                copy ? SaveMode.COPY : SaveMode.REPLACE);
+    }
+
+    private enum SaveMode { IMPORT, REPLACE, COPY }
+
+    private String copyTitle(String title) {
+        int end = Math.min(160, title.length());
+        if (end > 0 && Character.isHighSurrogate(title.charAt(end - 1))) end--;
+        String base = title.substring(0, end).trim();
+        String name = base + " (modifié)";
+        for (int i = 2; lookup("title = ?", name) != null; i++) name = base + " (modifié " + i + ")";
+        return name;
+    }
+
+    private synchronized Track store(File audio, String hash, String ext, long duration, String title,
+                                     String artist, Track previous, SaveMode mode, String... sources) throws IOException {
         SQLiteDatabase db = getWritableDatabase();
         db.beginTransaction();
         try {
             Track existing = previous == null ? null : byId(previous.id);
-            if (existing == null) existing = lookup("file_hash = ?", hash);
+            if (mode == SaveMode.IMPORT) {
+                if (existing == null) existing = lookup("file_hash = ?", hash);
+            } else {
+                if (existing == null || !existing.fileHash.equals(previous.fileHash))
+                    throw new IOException("Le son a changé depuis l’ouverture de l’éditeur.");
+                artist = existing.artist;
+                if (mode == SaveMode.COPY) {
+                    // Identical edits can share the audio file, but each copy owns its library row.
+                    title = copyTitle(existing.title);
+                    existing = null;
+                }
+            }
             String id = existing != null ? existing.id : hash;
             if (existing == null && byId(id) != null) id = java.util.UUID.randomUUID().toString();
             Track track = new Track(id, existing == null ? clean(title, "Son importé") : existing.title,

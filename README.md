@@ -14,6 +14,17 @@ Sur Android 10 ou plus récent, ouvre le fichier téléchargé et touche **Insta
 
 Tu peux partager une vidéo publique même si TikTok n’affiche pas « Enregistrer la vidéo ». LoopTok essaie d’abord de conserver le son tel qu’on l’entend dans la vidéo, voix et montage compris. Si cette piste est inaccessible, l’app cherche le son associé et affiche **Son associé enregistré**. Cette piste peut avoir une durée différente ou ne pas inclure les voix ajoutées au montage. Les extraits sont sauvegardés dans le stockage privé de l’application.
 
+## Éditeur de son
+
+Dans **Mes sons**, touche **⋯ → Éditeur de son**. Déplace les poignées de la forme d’onde ou touche **Début** et **Fin** pour saisir les secondes. Le bouton de lecture joue la sélection en boucle.
+
+- **Garder** conserve la sélection et coupe ce qui la précède et la suit.
+- **Retirer** supprime le passage sélectionné et raccorde les deux côtés.
+
+Tu peux répéter l’opération et annuler ou rétablir les coupes avec les flèches. **Enregistrer** remplace le son après confirmation. **Enregistrer en copie** ajoute un son « (modifié) » à la bibliothèque et conserve l’original.
+
+Le montage est enregistré localement en WAV pour éviter une nouvelle compression avec perte. Il peut occuper plus d’espace que le fichier d’origine. L’éditeur accepte jusqu’à 512 Mo d’audio décompressé.
+
 ## Qualité et volume
 
 Pour un MP4 TikTok classique, LoopTok recopie la piste AAC avec sa configuration et son timing. Pour une page de son, l’application utilise le fichier audio que TikTok fournit. La qualité disponible dépend de la source.

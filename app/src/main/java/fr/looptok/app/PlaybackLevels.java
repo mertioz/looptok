@@ -34,6 +34,13 @@ final class PlaybackLevels implements SharedPreferences.OnSharedPreferenceChange
     static void remember(Context c, String id, float lufs) {
         if (valid(lufs)) prefs(c).edit().putFloat("loudness/" + id, lufs).apply();
     }
+    static void copySettings(Context context, String from, String to) {
+        SharedPreferences settings = prefs(context);
+        SharedPreferences.Editor copy = settings.edit().putInt("mode/" + to, mode(context, from));
+        if (settings.contains("loudness/" + from))
+            copy.putFloat("loudness/" + to, settings.getFloat("loudness/" + from, Float.NaN));
+        copy.apply();
+    }
     static void forget(Context c, String id) {
         prefs(c).edit().remove("loudness/" + id).remove("mode/" + id).apply();
     }

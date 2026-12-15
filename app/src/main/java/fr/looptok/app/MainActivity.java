@@ -49,7 +49,7 @@ import static fr.looptok.app.Artwork.*;
 import static fr.looptok.app.Ui.*;
 
 public final class MainActivity extends Activity implements Imports.Listener {
-    private static final int PICK_FILE=11, EXPORT_FILE=12;
+    private static final int PICK_FILE=11, EXPORT_FILE=12, EDIT_SOUND=13;
     private final Handler timer = new Handler(Looper.getMainLooper());
     private final Runnable tick = new Runnable() {
         @Override public void run() {
@@ -69,7 +69,7 @@ public final class MainActivity extends Activity implements Imports.Listener {
     private Ui.Icon transport;
     private Artwork artwork;
     private boolean dragging, started;
-    private String selected, exportId, pendingPlay;
+    private String selected, exportId, pendingPlay, pendingEdit;
     private List<Library.Track> tracks = List.of();
     private final Player.Listener listener = new Player.Listener() {
         @Override public void onEvents(Player p,Player.Events events) {
@@ -89,22 +89,7 @@ public final class MainActivity extends Activity implements Imports.Listener {
         if (state!=null) exportId=state.getString("export");
         root=ui.column(); root.setBackgroundColor(PAPER);
         setContentView(root);
-        if (Build.VERSION.SDK_INT>=30) {
-            getWindow().setDecorFitsSystemWindows(false);
-            getWindow().getInsetsController().setSystemBarsAppearance(
-                    android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
-                    android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
-        } else {
-            getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE|View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|
-                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
-        }
-        root.setOnApplyWindowInsetsListener((v,insets)->{
-            if (Build.VERSION.SDK_INT>=30) {
-                android.graphics.Insets a=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
-                v.setPadding(a.left,a.top,a.right,a.bottom);
-            } else v.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());
-            return insets;
-        });
+        Ui.edgeToEdge(this, root);
         header=ui.row(); ui.pad(header,24,0,20,0);root.addView(header,ui.lp(MATCH,72));
         progress=ui.row(); ui.pad(progress,24,0,24,10); progress.setGravity(Gravity.CENTER_VERTICAL);
         ProgressBar spinner=new ProgressBar(this,null,android.R.attr.progressBarStyleSmall);
@@ -141,7 +126,9 @@ public final class MainActivity extends Activity implements Imports.Listener {
             if(connection!=next || !started) return;
             try {
                 player=next.get();player.addListener(listener);
-                if(pendingPlay!=null) {
+                if (pendingEdit != null) {
+                    showEdit();
+                } else if(pendingPlay!=null) {
                     Library.Track track=library.byId(pendingPlay);pendingPlay=null;
                     if(track!=null) play(track);
                 } else followPlayer();
@@ -368,10 +355,19 @@ public final class MainActivity extends Activity implements Imports.Listener {
     }
     private void actions(View anchor,Library.Track t) {
         PopupMenu menu=new PopupMenu(this,anchor);
-        menu.getMenu().add(0,1,0,"Renommer");menu.getMenu().add(0,2,1,"Exporter l’audio");menu.getMenu().add(0,3,2,"Supprimer");
-        menu.getMenu().add(0,4,0,"Volume de lecture");
+        menu.getMenu().add(0,5,0,"Éditeur de son");
+        menu.getMenu().add(0,1,1,"Renommer");
+        menu.getMenu().add(0,4,2,"Volume de lecture");
+        menu.getMenu().add(0,2,3,"Exporter l’audio");
+        menu.getMenu().add(0,3,4,"Supprimer");
         menu.setOnMenuItemClickListener(item->{
             switch(item.getItemId()) {
+                case 5 -> {
+                    pendingPlay = null;
+                    if (player != null) player.pause();
+                    startActivityForResult(new Intent(this, SoundEditorActivity.class)
+                            .putExtra(SoundEditorActivity.TRACK, t.id()), EDIT_SOUND);
+                }
                 case 4 -> new AlertDialog.Builder(this).setTitle("Volume de lecture")
                         .setSingleChoiceItems(new String[]{"D’origine","Standard","Renforcé (+4 dB)"},
                                 PlaybackLevels.mode(this,t.id()),(dialog,choice)->{
@@ -403,9 +399,26 @@ public final class MainActivity extends Activity implements Imports.Listener {
                     refresh();
                 }).show();
     }
+    private void showEdit() {
+        player.pause();
+        player.clearMediaItems();
+        select(pendingEdit);
+        pendingEdit = null;
+        refresh();
+    }
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
-        if(result!=RESULT_OK || data==null || data.getData()==null) return;
+        if(result!=RESULT_OK || data==null) return;
+        if (request == EDIT_SOUND) {
+            pendingEdit = data.getStringExtra(SoundEditorActivity.TRACK);
+            if (pendingEdit == null) return;
+            select(pendingEdit);
+            if (player != null) showEdit();
+            else refresh();
+            message(data.getBooleanExtra(SoundEditorActivity.COPY, false) ? "Copie enregistrée" : "Son modifié");
+            return;
+        }
+        if (data.getData()==null) return;
         Uri uri=data.getData();
         if(request==PICK_FILE) {imports.add(uri,null);return;}
         if(request==EXPORT_FILE) {
